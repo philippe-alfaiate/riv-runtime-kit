@@ -1,0 +1,47 @@
+# Fast checks on every push and pull request (no full runtime build):
+# the patches still apply to the pinned upstream in every mode, and the
+# signing and re-signing tools agree with each other.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python syntax
+        run: python3 -m py_compile scripts/*.py test/*.py
+
+      - name: Patches apply to the pinned upstream (none, custom, rive)
+        run: |
+          make keygen KEY_DIR="$RUNNER_TEMP/keys"
+          make build/schema.json   # fetches rive-runtime at RIVE_RUNTIME_REF
+          for mode in none custom rive; do
+            git -C build/rive-runtime checkout -q -- src
+            python3 -I scripts/patch.py build/rive-runtime "$mode" "$RUNNER_TEMP/keys/riv-signing.public"
+          done
+          git -C build/rive-runtime checkout -q -- src
+
+      - name: Sign, verify, reject tampering
+        run: |
+          echo hello > "$RUNNER_TEMP/msg"
+          make sign KEY_DIR="$RUNNER_TEMP/keys" IN="$RUNNER_TEMP/msg" OUT="$RUNNER_TEMP/msg.sig"
+          make verify KEY_DIR="$RUNNER_TEMP/keys" IN="$RUNNER_TEMP/msg" SIG="$RUNNER_TEMP/msg.sig"
+          echo tampered > "$RUNNER_TEMP/msg"
+          if make verify KEY_DIR="$RUNNER_TEMP/keys" IN="$RUNNER_TEMP/msg" SIG="$RUNNER_TEMP/msg.sig"; then
+            echo "a tampered message verified"; exit 1
+          fi
+
+      - name: Re-sign a scripted .riv file
+        run: |
+          asset=build/rive-runtime/tests/unit_tests/assets/script_path_effects_test.riv
+          make riv-info IN="$asset"
+          make resign KEY_DIR="$RUNNER_TEMP/keys" IN="$asset" OUT="$RUNNER_TEMP/resigned.riv"

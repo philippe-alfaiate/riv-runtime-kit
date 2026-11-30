@@ -1,0 +1,114 @@
+# Daily: check npm for a new @rive-app/canvas version. If it is new (or on manual
+# request), resolve its upstream commits, build SIGNATURE=none, smoke-test it in
+# headless Chrome, record the result for the README badges, and on success pin the
+# version in upstream.env and publish the build as a GitHub release.
+name: upstream
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Rive version to build (default: latest on npm)"
+        required: false
+      force:
+        description: "Build even if this version was already checked"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the version
+        id: pick
+        run: |
+          latest=$(python3 -I scripts/upstream.py latest)
+          version="${{ inputs.version }}"
+          [ -n "$version" ] || version="$latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if python3 -I scripts/status.py tested "$version" && [ "${{ inputs.force }}" != "true" ]; then
+            echo "Rive $version was already checked; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve upstream commits
+        if: steps.pick.outputs.skip == 'false'
+        run: |
+          python3 -I scripts/upstream.py resolve "${{ steps.pick.outputs.version }}" > upstream.env
+          cat upstream.env
+
+      - name: Free disk space
+        if: steps.pick.outputs.skip == 'false'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build (SIGNATURE=none)
+        id: build
+        if: steps.pick.outputs.skip == 'false'
+        run: make runtime SIGNATURE=none ENGINE=docker
+
+      - name: Smoke test in headless Chrome
+        id: smoke
+        if: steps.pick.outputs.skip == 'false' && steps.build.outcome == 'success'
+        run: |
+          make keygen KEY_DIR="$RUNNER_TEMP/keys"
+          CHROME=google-chrome make smoke SIGNATURE=none KEY_DIR="$RUNNER_TEMP/keys"
+
+      - name: Record the result
+        if: always() && steps.pick.outputs.skip == 'false'
+        run: |
+          version="${{ steps.pick.outputs.version }}"
+          if [ "${{ steps.smoke.outcome }}" = success ]; then result=pass; else result=fail; git checkout -- upstream.env; fi
+          python3 -I scripts/status.py record "$version" "$result" "${{ steps.pick.outputs.latest }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add upstream.env .github/status
+          git commit -m "upstream: Rive $version $result" || echo "nothing to commit"
+          git push
+
+      - name: Publish the release
+        if: steps.smoke.outcome == 'success'
+        run: |
+          version="${{ steps.pick.outputs.version }}"
+          tag="rive-$version"
+          tar -czf "rive-canvas-none-$version.tgz" -C dist rive-canvas-none
+          cat > notes.md <<EOF
+          Rive web runtime **$version** (same as \`@rive-app/canvas@$version\`) rebuilt with
+          \`SIGNATURE=none\`: embedded scripts and shaders run **without any signature check**.
+
+          > **For first-party assets only.** Use this build only when your app loads \`.riv\` files
+          > you made yourself. To accept only files you signed, build \`SIGNATURE=custom\` with your
+          > own key (see the README).
+
+          Upstream: rive-wasm \`$(grep RIVE_WASM_REF upstream.env | cut -d' ' -f3)\`, rive-runtime \`$(grep RIVE_RUNTIME_REF upstream.env | cut -d' ' -f3)\`.
+          Built and smoke-tested by the \`upstream\` workflow (run ${{ github.run_id }}).
+
+          Not affiliated with, endorsed by, or supported by Rive. "Rive" is a trademark of its owner.
+          EOF
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "rive-canvas-none-$version.tgz" --clobber
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" "rive-canvas-none-$version.tgz" \
+              --title "Rive $version, SIGNATURE=none (first-party assets only)" \
+              --notes-file notes.md --target "$(git rev-parse HEAD)"
+          fi

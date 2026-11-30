@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>riv-runtime-kit smoke test</title>
+<!-- Loads a .riv with a runtime build and counts pixels drawn by the file's
+     scripts (the test asset's scripted red shape). Prints "RESULT red=<n>". -->
+<canvas id="c" width="400" height="400"></canvas>
+<pre id="result">RESULT pending</pre>
+<script>
+  const q = new URLSearchParams(location.search);
+  const rt = q.get("rt"), file = q.get("f");
+  const out = (s) => (document.getElementById("result").textContent = "RESULT " + s);
+  const s = document.createElement("script");
+  s.src = rt + "/rive.js";
+  s.onerror = () => out("error=runtime-not-found");
+  s.onload = () => {
+    rive.RuntimeLoader.setWasmUrl(rt + "/rive.wasm");
+    const canvas = document.getElementById("c");
+    const r = new rive.Rive({
+      src: file,
+      canvas,
+      autoplay: true,
+      onLoad: () => {
+        if (r.stateMachineNames.length) r.play(r.stateMachineNames[0]);
+        setTimeout(() => {
+          const px = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+          let red = 0;
+          for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] < 80 && px[i + 2] < 80) red++;
+          out("red=" + red);
+        }, 1500);
+      },
+      onLoadError: (e) => out("error=load " + e),
+    });
+  };
+  document.head.append(s);
+</script>
