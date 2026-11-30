@@ -1,7 +1,9 @@
 {
-  "lastWorking": null,
+  "lastWorking": "2.55.1",
   "latest": "2.55.1",
-  "latestSupported": false,
-  "checked": null,
-  "results": {}
+  "latestSupported": true,
+  "checked": "2026-11-30T23:16:56Z",
+  "results": {
+    "2.55.1": "pass"
+  }
 }
