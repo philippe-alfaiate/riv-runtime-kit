@@ -1,0 +1,4 @@
+# Only the scripts and the public key go into the build context.
+*
+!scripts/
+!.kit/
