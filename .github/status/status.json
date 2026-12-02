@@ -1,9 +1,10 @@
 {
-  "lastWorking": "2.55.1",
-  "latest": "2.55.1",
+  "lastWorking": "2.56.0",
+  "latest": "2.56.0",
   "latestSupported": true,
-  "checked": "2026-11-30T23:16:56Z",
+  "checked": "2026-12-02T05:34:57Z",
   "results": {
-    "2.55.1": "pass"
+    "2.55.1": "pass",
+    "2.56.0": "pass"
   }
 }
